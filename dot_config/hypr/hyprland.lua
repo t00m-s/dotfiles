@@ -103,14 +103,17 @@ hl.bind(mainMod .. ' + W', hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. ' + Q', hl.dsp.window.close())
 hl.bind(
   mainMod .. ' + M',
-  hl.dsp.exec_cmd "command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch exit"
+  hl.dsp.exec_cmd 'command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch exit'
 )
 hl.bind(mainMod .. ' + E', hl.dsp.exec_cmd(fileManager))
 hl.bind('XF86Launch2', hl.dsp.exec_cmd 'hyprlock')
 hl.bind('XF86Calculator', hl.dsp.exec_cmd 'galculator')
 hl.bind(mainMod .. ' + V', hl.dsp.window.float { action = 'toggle' })
 hl.bind(mainMod .. ' + SPACE', hl.dsp.exec_cmd(menu))
-hl.bind(mainMod .. ' + B', hl.dsp.exec_cmd 'pgrep -x quickshell >/dev/null && pkill -x quickshell || quickshell -p ~/.config/bar/shell.qml')
+hl.bind(
+  mainMod .. ' + B',
+  hl.dsp.exec_cmd 'pgrep -x quickshell >/dev/null && pkill -x quickshell || quickshell -p ~/.config/bar/shell.qml'
+)
 hl.bind(mainMod .. ' + P', hl.dsp.window.pseudo())
 hl.bind('F11', hl.dsp.window.fullscreen { action = 'toggle' })
 hl.bind(mainMod .. ' + H', hl.dsp.focus { direction = 'left' })
@@ -140,6 +143,11 @@ hl.define_submap('resize', function()
   -- Use `reset` to go back to the global submap
   hl.bind('RETURN', hl.dsp.submap 'reset')
 end)
+
+hl.bind(mainMod .. ' + SHIFT + H', hl.dsp.window.swap { direction = 'l' })
+hl.bind(mainMod .. ' + SHIFT + J', hl.dsp.window.swap { direction = 'd' })
+hl.bind(mainMod .. ' + SHIFT + K', hl.dsp.window.swap { direction = 'u' })
+hl.bind(mainMod .. ' + SHIFT + L', hl.dsp.window.swap { direction = 'r' })
 
 -- Example special workspace (scratchpad)
 hl.bind(mainMod .. ' + S', hl.dsp.workspace.toggle_special 'magic')
@@ -224,23 +232,6 @@ hl.window_rule {
   },
 
   no_focus = true,
-}
-
--- Layer rules also return a handle.
--- local overlayLayerRule = hl.layer_rule({
---     name  = "no-anim-overlay",
---     match = { namespace = "^my-overlay$" },
---     no_anim = true,
--- })
--- overlayLayerRule:set_enabled(false)
-
--- Hyprland-run windowrule
-hl.window_rule {
-  name = 'move-hyprland-run',
-  match = { class = 'hyprland-run' },
-
-  move = '20 monitor_h-120',
-  float = true,
 }
 
 hl.window_rule {
