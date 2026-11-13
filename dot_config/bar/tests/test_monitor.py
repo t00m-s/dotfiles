@@ -183,6 +183,30 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(monitor.temperature("cpu", hwmon=Path(directory)), (55, "coretemp / Package id 0"))
             self.assertEqual(monitor.temperature("gpu", hwmon=Path(directory)), (None, ""))
 
+    def test_amd_prefers_ccd_die_over_tctl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            device = Path(directory) / "hwmon0"
+            device.mkdir()
+            (device / "name").write_text("k10temp")
+            (device / "temp1_label").write_text("Tctl")
+            (device / "temp1_input").write_text("47625")
+            (device / "temp3_label").write_text("Tccd1")
+            (device / "temp3_input").write_text("40250")
+            (device / "temp4_label").write_text("Tccd2")
+            (device / "temp4_input").write_text("37250")
+            value, sensor = monitor.temperature("cpu", hwmon=Path(directory))
+            self.assertEqual((value, sensor), (40.2, "k10temp / Tccd1"))
+
+    def test_tctl_is_used_when_no_die_sensor_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            device = Path(directory) / "hwmon0"
+            device.mkdir()
+            (device / "name").write_text("k10temp")
+            (device / "temp1_label").write_text("Tctl")
+            (device / "temp1_input").write_text("47625")
+            self.assertEqual(monitor.temperature("cpu", hwmon=Path(directory)),
+                             (47.6, "k10temp / Tctl"))
+
     @patch.object(monitor, "run", return_value="Volume: 0.42 [MUTED]")
     def test_volume(self, mocked):
         self.assertEqual(monitor.volume_info(), {"volume": 42, "muted": True})

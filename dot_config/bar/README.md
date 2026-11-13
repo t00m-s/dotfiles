@@ -78,10 +78,13 @@ Set `hoverEnabled: true` in `Settings.qml` only if you want hover highlights and
 tooltips. Quick controls use a separate overlay layer-shell panel with on-demand
 keyboard focus, rather than a native Wayland popup.
 
-Temperature sensors are selected from Linux hwmon. CPU package/Tctl/Tdie and GPU
-edge sensors take priority. Unavailable readings display `—`, rather than a
-misleading zero. To choose a particular driver, set `cpuSensor` or `gpuSensor`
-to its hwmon name, e.g. `k10temp` / `amdgpu`.
+Temperature sensors are selected from Linux hwmon. For CPUs, actual die sensors
+(AMD **Tccd/Tdie**, Intel **Package id**) take priority over AMD **Tctl**, which
+is a control value that may include a vendor offset (often around 10°C). This
+matches the CPU temperature btop reports. Tctl is used only when no die sensor is
+exposed. GPU **edge** sensors take priority. Unavailable readings display `—`,
+rather than a misleading zero. To choose a particular driver, set `cpuSensor` or
+`gpuSensor` to its hwmon name, e.g. `k10temp` / `amdgpu`.
 
 ### Laptop and desktop GPU support
 

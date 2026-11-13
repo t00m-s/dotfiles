@@ -76,9 +76,21 @@ def temperature(kind, override="", hwmon=Path("/sys/class/hwmon"), device_path=N
             if not -20 <= value <= 150:
                 continue
             label = read(sensor.with_name(sensor.name.replace("_input", "_label")))
-            preferred = any(key in label.lower() for key in
-                            (("package", "tctl", "tdie") if kind == "cpu" else ("edge", "gpu")))
-            candidates.append((0 if preferred else 1, name, label, value))
+            label_lower = label.lower()
+            if kind == "cpu":
+                # Tctl is a control value and may include a vendor offset. Prefer
+                # actual die sensors (Tdie/Tccd), as btop and lm-sensors users expect.
+                if "tccd" in label_lower or "tdie" in label_lower:
+                    priority = 0
+                elif "package" in label_lower or "soc temperature" in label_lower:
+                    priority = 1
+                elif "tctl" in label_lower:
+                    priority = 2
+                else:
+                    priority = 3
+            else:
+                priority = 0 if any(key in label_lower for key in ("edge", "gpu")) else 1
+            candidates.append((priority, name, label, value))
     if not candidates:
         return None, ""
     best_priority = min(item[0] for item in candidates)
