@@ -3,9 +3,11 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -274,6 +276,80 @@ def battery_info(supplies=Path("/sys/class/power_supply")):
     }
 
 
+# Caffeine mode: one logind inhibitor that blocks idle and sleep. hypridle
+# honours systemd idle inhibitors by default, so this also pauses its dim, lock,
+# dpms and suspend listeners, and logind refuses suspend requests while it runs.
+CAFFEINE_MARKER = "Caffeine mode"
+CAFFEINE_COMMAND = ["systemd-inhibit", "--what=idle:sleep", "--who=Quickshell bar",
+                    f"--why={CAFFEINE_MARKER}", "sleep", "infinity"]
+
+
+def caffeine_pid_file(runtime=None):
+    runtime = runtime or Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+    # Without a per-user runtime directory, avoid clashing with other users.
+    suffix = "" if os.environ.get("XDG_RUNTIME_DIR") else f"-{os.getuid()}"
+    return runtime / f"bar-caffeine{suffix}.pid"
+
+
+def caffeine_active(pid_file=None, proc=Path("/proc")):
+    """Return the PID of our inhibitor, or None; drop stale state files.
+
+    The recorded PID is only trusted when it still belongs to a live
+    systemd-inhibit started for this bar, since PIDs are recycled.
+    """
+    path = pid_file or caffeine_pid_file()
+    try:
+        pid = int(path.read_text().strip())
+    except (OSError, ValueError):
+        pid = 0
+    command = read(proc / str(pid) / "cmdline").replace("\0", " ") if pid > 0 else ""
+    if pid > 0 and "systemd-inhibit" in command and CAFFEINE_MARKER in command:
+        return pid
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return None
+
+
+def caffeine_set(enabled, pid_file=None, proc=Path("/proc")):
+    """Hold or release the inhibitor; return whether it is active afterwards."""
+    path = pid_file or caffeine_pid_file()
+    active = caffeine_active(path, proc)
+    if enabled and active is None:
+        if not shutil.which(CAFFEINE_COMMAND[0]):
+            raise RuntimeError(f"{CAFFEINE_COMMAND[0]} is not installed")
+        # Detached, so the inhibitor outlives this one-shot control process.
+        process = subprocess.Popen(CAFFEINE_COMMAND, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(process.pid))
+    elif not enabled and active is not None:
+        try:
+            os.kill(active, signal.SIGTERM)
+        except OSError:
+            pass
+        # Report the state only after the inhibitor has actually released.
+        for _ in range(50):
+            if caffeine_active(path, proc) is None:
+                break
+            time.sleep(0.02)
+    return caffeine_active(path, proc) is not None
+
+
+def notify(summary, body):
+    """Best-effort desktop notification; a missing daemon must not break controls."""
+    if not shutil.which("notify-send"):
+        return
+    try:
+        subprocess.run(["notify-send", "--app-name=Quickshell bar", "--urgency=low",
+                        "--expire-time=3000", summary, body],
+                       capture_output=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 class Monitor:
     def __init__(self, args):
         self.args = args
@@ -312,10 +388,17 @@ class Monitor:
         result.update(volume_info())
         result.update(brightness_info(self.args.device))
         result.update(battery_info())
+        result["caffeineActive"] = caffeine_active() is not None
         return result
 
 
 def control(action, value, device):
+    if action.startswith("caffeine"):
+        if caffeine_set(caffeine_active() is None):
+            notify("Caffeine on", "The system will not sleep until you turn it off")
+        else:
+            notify("Caffeine off", "The system may sleep again")
+        return
     if action.startswith("volume"):
         if action == "volume-mute":
             command = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
@@ -345,7 +428,7 @@ def control(action, value, device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("stream", "sample", "volume-set", "volume-step", "volume-mute", "brightness-set", "brightness-step"))
+    parser.add_argument("action", choices=("stream", "sample", "volume-set", "volume-step", "volume-mute", "brightness-set", "brightness-step", "caffeine-toggle"))
     parser.add_argument("value", nargs="?", type=int)
     parser.add_argument("--interval", type=float, default=2)
     parser.add_argument("--cpu-sensor", default="")
@@ -356,13 +439,18 @@ def main():
     parser.add_argument("--gpu-profile", choices=("auto", "desktop", "laptop"), default="auto")
     args = parser.parse_args()
     if args.action not in ("sample", "stream"):
-        if args.action != "volume-mute" and args.value is None:
+        if args.value is None and args.action not in ("volume-mute", "caffeine-toggle"):
             parser.error("this action requires a numeric value")
         try:
             control(args.action, args.value, args.device)
             # Feed confirmed values back immediately rather than waiting for
             # the next full telemetry sample (which may also query the GPU).
-            state = volume_info() if args.action.startswith("volume") else brightness_info(args.device)
+            if args.action.startswith("volume"):
+                state = volume_info()
+            elif args.action.startswith("brightness"):
+                state = brightness_info(args.device)
+            else:
+                state = {"caffeineActive": caffeine_active() is not None}
             print(json.dumps(state, allow_nan=False), flush=True)
         except (RuntimeError, OSError) as exc:
             print(str(exc), file=sys.stderr)

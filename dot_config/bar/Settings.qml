@@ -2,7 +2,7 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    property int barHeight: 34
+    property int barHeight: 36
     property int outerMargin: 0
     property bool hoverEnabled: false
     property int pollSeconds: 2

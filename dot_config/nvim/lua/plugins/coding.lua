@@ -36,7 +36,7 @@ require('conform').setup {
     nix = { 'nixfmt' },
   },
   format_on_save = {
-    timeout_ms = 500,
+    timeout_ms = 1000,
     lsp_format = 'fallback',
   },
 }
@@ -67,7 +67,6 @@ require('overseer').setup()
 
 vim.lsp.enable {
   'lua_ls',
-  'basedpyright',
   'ruff',
   'ts_ls',
   'clangd',
@@ -75,6 +74,7 @@ vim.lsp.enable {
   'jdtls',
   'nil_ls',
   'shuck',
+  'ty',
 }
 
 vim.diagnostic.config {

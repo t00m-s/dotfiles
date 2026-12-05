@@ -226,6 +226,23 @@ ShellRoot {
 
                             Chip {
                                 background: "transparent"
+                                objectName: "caffeineControl"
+                                icon: bar.stats.caffeineActive ? "" : "󰒲"
+                                accent: bar.stats.caffeineActive
+                                    ? Theme.peach : Theme.muted
+                                tooltip: "Caffeine " +
+                                    (bar.stats.caffeineActive
+                                        ? "on · the system will not sleep"
+                                        : "off · the system may sleep") +
+                                    "\nClick: " +
+                                    (bar.stats.caffeineActive
+                                        ? "allow sleep" : "keep the system awake")
+                                interactive: true
+                                onClicked: SystemState.control("caffeine-toggle")
+                            }
+
+                            Chip {
+                                background: "transparent"
                                 objectName: "networkControl"
                                 icon: bar.stats.networkOnline
                                     ? (bar.stats.networkWireless

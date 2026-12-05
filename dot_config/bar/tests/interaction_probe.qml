@@ -21,6 +21,15 @@ ShellRoot {
         TestCase {
             name: "BarInteraction"
             when: true
+            // Animations and layer-shell mapping are asynchronous: wait for the
+            // state instead of assuming a fixed delay is enough.
+            function waitFor(check, message, timeout) {
+                const deadline = Date.now() + (timeout || 2000);
+                while (!check()) {
+                    if (Date.now() > deadline) fail(message);
+                    wait(20);
+                }
+            }
             function dragSlider(popup, name, action, field) {
                 const control = root.locate(popup.contentItem, name);
                 const input = root.locate(control, "sliderInput");
@@ -31,7 +40,8 @@ ShellRoot {
                 compare(input.handle.width, 16);
                 compare(input.handle.height, 16);
                 const expectedX = input.leftPadding + input.visualPosition * (input.availableWidth - input.handle.width);
-                verify(Math.abs(input.handle.x - expectedX) < 0.01, "Thumb position does not match its value");
+                waitFor(() => Math.abs(input.handle.x - expectedX) < 0.01,
+                        "Thumb position does not match its value");
                 const x = input.leftPadding + input.position * (input.availableWidth - input.handle.width) + input.handle.width / 2;
                 const y = input.height / 2;
                 const previousCommands = SystemState.controlCount;
@@ -64,8 +74,8 @@ ShellRoot {
                 const confirmed = Object.assign({}, SystemState.data);
                 confirmed[field] = 42;
                 SystemState.data = confirmed;
-                wait(550);
-                compare(control.displayedLevel, 42);
+                waitFor(() => Math.abs(control.displayedLevel - 42) < 0.01,
+                        "Confirmed value did not replace the dragged thumb");
             }
             function test_controls() {
                 try {
@@ -87,8 +97,7 @@ ShellRoot {
                     const popup = bar.controlsWindow;
                     verify(chip.width > 0 && chip.height > 0);
                     mouseClick(chip, chip.width / 2, chip.height / 2);
-                    wait(150);
-                    verify(popup.visible, "Click did not open controls");
+                    waitFor(() => popup.visible, "Click did not open controls");
                     const dark = root.locate(popup.contentItem, "theme-dark");
                     verify(dark.width > 0 && dark.height > 0);
                     mouseClick(dark, dark.width / 2, dark.height / 2);
@@ -104,7 +113,7 @@ ShellRoot {
                     compare(root.locate(popup.contentItem, "appearanceLabel").text, "Appearance · " + (Theme.darkMode ? "Dark" : "Light"));
                     Settings.pollSeconds = 0; // Shorten telemetry settling in this isolated test.
                     SystemState.data = Object.assign({}, SystemState.data, {volume: 0, brightness: 100});
-                    wait(150); // Allow idle telemetry animations to finish.
+                    wait(300); // Allow idle telemetry animations to finish.
                     dragSlider(popup, "volumeSlider", "volume-set", "volume");
                     dragSlider(popup, "brightnessSlider", "brightness-set", "brightness");
                     const close = root.locate(popup.contentItem, "closeControls");
@@ -114,8 +123,7 @@ ShellRoot {
                     const calendarChip = dateChip.visible ? dateChip : root.locate(bar.contentItem, "timeControl");
                     const calendar = bar.calendarWindow;
                     mouseClick(calendarChip, calendarChip.width / 2, calendarChip.height / 2);
-                    wait(150);
-                    verify(calendar.visible, "Date click did not open calendar");
+                    waitFor(() => calendar.visible, "Date click did not open calendar");
                     verify(!popup.visible);
                     const leapDays = calendar.monthCells(2024, 1);
                     compare(leapDays.length, 42);
@@ -144,14 +152,28 @@ ShellRoot {
                     mouseClick(calendarClose, calendarClose.width / 2, calendarClose.height / 2);
                     verify(!calendar.visible);
                     mouseClick(calendarChip, calendarChip.width / 2, calendarChip.height / 2);
-                    wait(100);
-                    verify(calendar.visible);
+                    waitFor(() => calendar.visible, "Reopening the calendar did not work");
                     mouseClick(chip, chip.width / 2, chip.height / 2);
-                    wait(100);
-                    verify(popup.visible && !calendar.visible, "Controls and calendar did not dismiss each other");
+                    waitFor(() => popup.visible, "Click did not open controls");
+                    verify(!calendar.visible, "Controls and calendar did not dismiss each other");
                     mouseClick(close, close.width / 2, close.height / 2);
                     verify(!Settings.hoverEnabled, "Hover is not disabled by default");
                     compare(Settings.outerMargin, 0);
+                    // Caffeine chip: coffee while awake, sleep icon otherwise.
+                    const caffeine = root.locate(bar.contentItem, "caffeineControl");
+                    verify(caffeine.width > 0 && caffeine.height > 0, "Caffeine chip is missing");
+                    const sleepingIcon = caffeine.icon;
+                    verify(sleepingIcon.length > 0, "Caffeine chip has no icon");
+                    compare(caffeine.accent.toString(), Theme.muted.toString());
+                    mouseClick(caffeine, caffeine.width / 2, caffeine.height / 2);
+                    compare(SystemState.lastAction, "caffeine-toggle");
+                    SystemState.data = Object.assign({}, SystemState.data, {caffeineActive: true});
+                    wait(60);
+                    verify(caffeine.icon !== sleepingIcon, "Caffeine icon does not follow its state");
+                    compare(caffeine.accent.toString(), Theme.peach.toString());
+                    SystemState.data = Object.assign({}, SystemState.data, {caffeineActive: false});
+                    wait(60);
+                    compare(caffeine.icon, sleepingIcon);
                     console.log("INTERACTION_OK");
                 } catch (error) {
                     console.error("INTERACTION_FAILED", error);

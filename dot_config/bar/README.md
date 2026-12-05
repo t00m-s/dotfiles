@@ -41,6 +41,13 @@ exec-once = quickshell -p ~/.config/bar/shell.qml
   follows the theme and has square top corners with rounded bottom corners.
 - Native StatusNotifier tray: left-click activate, right-click menu,
   middle-click secondary action, and scrolling.
+- Caffeine mode chip beside the tray icons: a coffee cup means the system will not
+  sleep, the sleep icon means it may. Left-click toggles it and posts a short
+  desktop notification with the new state. While enabled the bar holds a single
+  `systemd-inhibit --what=idle:sleep` lock, so hypridle pauses its dim, lock, DPMS
+  and suspend listeners, and logind refuses suspend requests. The lock is a real
+  process, not a bar setting: it is released when you toggle it off and it survives
+  a Quickshell reload, including a crash or manual restart.
 - Network interface, IP address and live receive/transmit rates. A route/link
   indicates local connectivity, not guaranteed Internet access. Works without
   NetworkManager; supports IPv4 and IPv6 default routes.
@@ -153,6 +160,16 @@ python3 -m unittest discover -s ~/.config/bar/tests -v
 `sample` is read-only. Its first CPU/rate reading is `null`, since those need two
 samples. Use `stream` to inspect subsequent readings. Missing tools or sensors
 are tolerated. Action failures appear in the popup.
+
+Caffeine mode is equally scriptable: `python3 ~/.config/bar/scripts/monitor.py
+caffeine-toggle` toggles the same lock as the chip, and `systemd-inhibit --list`
+shows the bar's `Caffeine mode` entry while it is held. The recorded PID lives in
+`$XDG_RUNTIME_DIR/bar-caffeine.pid`; a stale or recycled entry is ignored and
+cleaned up, so a leftover file never fakes an active lock. This needs systemd's
+`systemd-inhibit` and logind, and hypridle's `general:ignore_systemd_inhibit` must
+stay `false` (the default) for caffeine mode to pause its listeners. The toggle
+notification uses `notify-send`, so it needs libnotify and a running notification
+daemon; without them the toggle still works, silently.
 
 The configuration loads in Quickshell 0.3.2. Theme tests run in an isolated,
 windowless instance and check system light/dark updates, manual overrides and

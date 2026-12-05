@@ -138,6 +138,114 @@ class MonitorTests(unittest.TestCase):
     def test_cpu_does_not_double_count_guest(self):
         self.assertEqual(monitor.cpu_ticks("cpu 100 20 30 400 10 5 5 0 50 10"), (570, 410))
 
+    def caffeine_proc(self, directory):
+        """Fake /proc holding only our inhibitor process."""
+        proc = Path(directory) / "proc"
+        process = proc / "4242"
+        process.mkdir(parents=True)
+        (process / "cmdline").write_text(chr(0).join(
+            ["systemd-inhibit", "--what=idle:sleep", "--why=Caffeine mode",
+             "sleep", "infinity"]) + chr(0))
+        return proc
+
+    def test_caffeine_holds_an_idle_and_sleep_inhibitor(self):
+        self.assertIn("--what=idle:sleep", monitor.CAFFEINE_COMMAND)
+        self.assertEqual(monitor.CAFFEINE_COMMAND[-2:], ["sleep", "infinity"])
+
+    def test_caffeine_state_requires_a_live_inhibitor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "bar-caffeine.pid"
+            proc = self.caffeine_proc(directory)
+            # No state file at all.
+            self.assertIsNone(monitor.caffeine_active(pid_file, proc))
+            # Stale file: the recorded process is gone.
+            pid_file.write_text("4242")
+            (proc / "4242" / "cmdline").unlink()
+            self.assertIsNone(monitor.caffeine_active(pid_file, proc))
+            self.assertFalse(pid_file.exists())
+            # Live inhibitor recorded in the state file.
+            (proc / "4242" / "cmdline").write_text(chr(0).join(
+                ["systemd-inhibit", "--why=Caffeine mode", "sleep", "infinity"]))
+            pid_file.write_text("4242")
+            self.assertEqual(monitor.caffeine_active(pid_file, proc), 4242)
+            self.assertTrue(pid_file.exists())
+
+    def test_caffeine_rejects_a_recycled_pid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "bar-caffeine.pid"
+            proc = self.caffeine_proc(directory)
+            (proc / "4242" / "cmdline").write_text(chr(0).join(["firefox", "--new-window"]))
+            pid_file.write_text("4242")
+            self.assertIsNone(monitor.caffeine_active(pid_file, proc))
+            self.assertFalse(pid_file.exists())
+
+    @patch.object(monitor.shutil, "which", return_value="/usr/bin/systemd-inhibit")
+    @patch.object(monitor.subprocess, "Popen")
+    def test_caffeine_enable_spawns_a_detached_inhibitor(self, popen, which):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "bar-caffeine.pid"
+            proc = Path(directory) / "proc"
+            proc.mkdir()
+
+            def spawn(command, **kwargs):
+                (proc / "4242").mkdir()
+                (proc / "4242" / "cmdline").write_text(chr(0).join(
+                    ["systemd-inhibit", "--why=Caffeine mode", "sleep", "infinity"]))
+                return type("Process", (), {"pid": 4242})()
+
+            popen.side_effect = spawn
+            self.assertTrue(monitor.caffeine_set(True, pid_file, proc))
+            self.assertEqual(popen.call_args.args[0], monitor.CAFFEINE_COMMAND)
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+            self.assertEqual(pid_file.read_text(), "4242")
+
+    @patch.object(monitor.os, "kill")
+    def test_caffeine_disable_releases_the_inhibitor(self, kill):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "bar-caffeine.pid"
+            proc = self.caffeine_proc(directory)
+            pid_file.write_text("4242")
+
+            def terminate(pid, sig):
+                self.assertEqual((pid, sig), (4242, monitor.signal.SIGTERM))
+                (proc / "4242" / "cmdline").unlink()
+
+            kill.side_effect = terminate
+            self.assertFalse(monitor.caffeine_set(False, pid_file, proc))
+            kill.assert_called_once()
+            self.assertFalse(pid_file.exists())
+
+    @patch.object(monitor.shutil, "which", return_value=None)
+    def test_caffeine_needs_systemd_inhibit(self, which):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory) / "proc"
+            proc.mkdir()
+            with self.assertRaises(RuntimeError):
+                monitor.caffeine_set(True, Path(directory) / "bar-caffeine.pid", proc)
+
+    @patch.object(monitor, "notify")
+    @patch.object(monitor, "caffeine_set", return_value=True)
+    @patch.object(monitor, "caffeine_active", return_value=None)
+    def test_caffeine_toggle_keeps_the_system_awake(self, active, caffeine_set, notify):
+        monitor.control("caffeine-toggle", None, "")
+        caffeine_set.assert_called_once_with(True)
+        notify.assert_called_once_with("Caffeine on",
+                                       "The system will not sleep until you turn it off")
+
+    @patch.object(monitor, "notify")
+    @patch.object(monitor, "caffeine_set", return_value=False)
+    @patch.object(monitor, "caffeine_active", return_value=4242)
+    def test_caffeine_toggle_allows_sleep_again(self, active, caffeine_set, notify):
+        monitor.control("caffeine-toggle", None, "")
+        caffeine_set.assert_called_once_with(False)
+        notify.assert_called_once_with("Caffeine off", "The system may sleep again")
+
+    @patch.object(monitor.shutil, "which", return_value=None)
+    @patch.object(monitor.subprocess, "run")
+    def test_notification_is_optional(self, run, which):
+        monitor.notify("Caffeine on", "body")
+        run.assert_not_called()
+
     def test_battery_and_ac_status(self):
         with tempfile.TemporaryDirectory() as directory:
             supplies = Path(directory)

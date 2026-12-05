@@ -6,7 +6,8 @@ Singleton {
     property var data: ({
         cpu: 5, memory: 25, memoryUsedGiB: 8, memoryTotalGiB: 32,
         cpuTemp: 45, gpuTemp: 42, volume: 30, muted: false, brightness: 60,
-        networkOnline: false, batteryPresent: true, battery: 80
+        networkOnline: false, batteryPresent: true, battery: 80,
+        caffeineActive: false
     })
     property string error: ""
     property string lastAction: ""
