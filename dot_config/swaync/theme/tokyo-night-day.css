@@ -1,0 +1,254 @@
+/* Tokyo Night Day — swaync light theme.
+ *
+ * Colours come from the ghostty "TokyoNight Day" palette so notifications
+ * match the terminal; tokyo-night-storm.css is the matching dark variant and
+ * ~/.local/share/darkman/swaync.sh swaps between the two.
+ *
+ * Only colours and the few properties swaync does not expose as variables are
+ * set here: the stock stylesheet in /etc/xdg/swaync/style.css still provides
+ * the layout, and "cssPriority": "user" in config.json makes these rules win.
+ * Keep the rule block in sync with the dark variant.
+ */
+
+* {
+  font-family: "JetBrainsMono Nerd Font", "CommitMono Nerd Font", monospace;
+}
+
+:root {
+  /* Surfaces */
+  --cc-bg: #e1e2e7;
+  --noti-bg: 208, 213, 227; /* #d0d5e3, kept as a triplet because swaync wraps
+                              it in rgba() with --noti-bg-alpha */
+  --noti-bg-alpha: 1; /* opaque: the compositor has no blur to hide behind */
+  --noti-bg-darker: #c4c8da;
+  --noti-bg-hover: #c4c8da;
+  --noti-bg-focus: rgba(196, 200, 218, 0.9);
+  --noti-bg-alt: #c4c8da;
+  --noti-border-color: #a8aecb;
+  --noti-close-bg: #c4c8da;
+  --noti-close-bg-hover: #a8aecb;
+
+  /* Text */
+  --text-color: #3760bf;
+  --text-color-disabled: #848cb5;
+
+  /* Selection */
+  --bg-selected: #2e7de9;
+
+  /* Shape: square and shadowless, like the rest of the desktop
+     (decoration.rounding = 0, shadow = false in hypr/look.lua) */
+  --border-radius: 0;
+  --border: 1px solid var(--noti-border-color);
+  --notification-shadow: none;
+
+  /* Type */
+  --font-size-body: 14px;
+  --font-size-summary: 15px;
+  --hover-transition: background 120ms ease-out;
+
+  /* Palette */
+  --tn-fg-dim: #6172b0;
+  --tn-muted: #848cb5;
+  --tn-accent: #2e7de9;
+  --tn-on-accent: #e1e2e7;
+  --tn-red: #f52a65;
+  --tn-green: #587539;
+
+  /* MPRIS */
+  --mpris-album-art-overlay: rgba(225, 226, 231, 0.85);
+  --mpris-button-hover: #c4c8da;
+  --mpris-album-art-shadow: none;
+}
+
+/* Control center */
+.control-center {
+  border: 1px solid var(--noti-border-color);
+}
+
+.control-center .control-center-list-placeholder {
+  color: var(--tn-muted);
+  opacity: 1;
+}
+
+/* Notifications */
+.notification-row .notification-background .notification {
+  border: var(--border);
+  box-shadow: var(--notification-shadow);
+}
+
+.notification-row .notification-background .notification.critical {
+  border-left: 3px solid var(--tn-red);
+}
+
+.notification-row .notification-background .notification.low {
+  border-left: 3px solid var(--tn-muted);
+}
+
+.notification-row .notification-background .notification
+  .notification-default-action
+  .notification-content
+  .text-box
+  .summary {
+  color: var(--text-color);
+}
+
+.notification-row .notification-background .notification
+  .notification-default-action
+  .notification-content
+  .text-box
+  .time {
+  color: var(--tn-muted);
+  font-weight: normal;
+}
+
+.notification-row .notification-background .notification
+  .notification-default-action
+  .notification-content
+  .text-box
+  .body {
+  color: var(--tn-fg-dim);
+}
+
+.notification-row .notification-background .notification
+  .notification-default-action
+  .notification-content
+  .image,
+.notification-row .notification-background .notification
+  .notification-default-action
+  .notification-content
+  .app-icon,
+.notification-row .notification-background .notification
+  .notification-default-action
+  .notification-content
+  .body-image {
+  border-radius: var(--border-radius);
+}
+
+.close-button {
+  border-radius: var(--border-radius);
+  background: var(--noti-close-bg);
+  color: var(--text-color);
+  min-width: 20px;
+  min-height: 20px;
+}
+
+.close-button:hover {
+  background: var(--noti-close-bg-hover);
+  color: var(--tn-red);
+}
+
+.notification-row .notification-background .notification .notification-action > button {
+  border-radius: var(--border-radius);
+  background: var(--noti-bg-darker);
+  color: var(--tn-accent);
+}
+
+.notification-row .notification-background .notification .notification-action > button:hover {
+  background: var(--noti-bg-hover);
+}
+
+.notification-group .notification-group-headers .notification-group-header,
+.notification-group .notification-group-headers .notification-group-icon {
+  color: var(--tn-fg-dim);
+}
+
+/* Widgets */
+.widget-title > label {
+  color: var(--tn-accent);
+  font-size: 1.15rem;
+  font-weight: bold;
+}
+
+.widget-title > button,
+.widget-inhibitors > button {
+  margin-left: 8px;
+  padding: 3px 10px;
+  border: 1px solid var(--noti-border-color);
+  border-radius: var(--border-radius);
+  background: var(--noti-bg-darker);
+  color: var(--text-color);
+  font-size: 0.85rem;
+  box-shadow: none;
+}
+
+.widget-title > button:hover,
+.widget-inhibitors > button:hover {
+  background: var(--noti-bg-hover);
+  color: var(--tn-accent);
+}
+
+.widget-dnd label {
+  color: var(--text-color);
+  font-size: 1rem;
+}
+
+.widget-dnd switch {
+  background: var(--noti-bg-darker);
+  border: 1px solid var(--noti-border-color);
+  border-radius: var(--border-radius);
+}
+
+.widget-dnd switch:checked {
+  background: var(--tn-accent);
+  border-color: var(--tn-accent);
+}
+
+.widget-dnd switch slider {
+  background: var(--text-color);
+  border-radius: var(--border-radius);
+  min-width: 16px;
+  min-height: 16px;
+}
+
+.widget-dnd switch:checked slider {
+  background: var(--tn-on-accent);
+}
+
+.widget-buttons-grid flowboxchild > button {
+  background: var(--noti-bg-darker);
+  border: 1px solid var(--noti-border-color);
+  border-radius: var(--border-radius);
+  color: var(--text-color);
+  box-shadow: none;
+}
+
+.widget-buttons-grid flowboxchild > button:hover {
+  background: var(--noti-bg-hover);
+}
+
+.widget-buttons-grid flowboxchild > button.toggle:checked {
+  background: var(--tn-accent);
+  border-color: var(--tn-accent);
+  color: var(--tn-on-accent);
+}
+
+/* Scrollbar: the stock GTK one is light-on-dark and shows up badly here */
+scrollbar {
+  background: transparent;
+  border: none;
+}
+
+scrollbar slider {
+  background: var(--noti-border-color);
+  border-radius: var(--border-radius);
+  min-width: 5px;
+  min-height: 5px;
+}
+
+scrollbar slider:hover {
+  background: var(--tn-muted);
+}
+
+/* MPRIS */
+.widget-mpris .widget-mpris-player {
+  border: var(--border);
+  box-shadow: none;
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-title {
+  color: var(--text-color);
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-subtitle {
+  color: var(--tn-fg-dim);
+}
