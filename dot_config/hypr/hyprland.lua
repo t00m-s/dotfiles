@@ -102,10 +102,7 @@ local mainMod = 'ALT'
 hl.bind(mainMod .. ' + RETURN', hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. ' + W', hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. ' + Q', hl.dsp.window.close())
-hl.bind(
-  mainMod .. ' + M',
-  hl.dsp.exec_cmd 'command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch exit'
-)
+hl.bind(mainMod .. ' + M', hl.dsp.exit())
 hl.bind(mainMod .. ' + E', hl.dsp.exec_cmd(fileManager))
 hl.bind('XF86Launch2', hl.dsp.exec_cmd 'hyprlock')
 hl.bind('XF86Calculator', hl.dsp.exec_cmd 'galculator')
