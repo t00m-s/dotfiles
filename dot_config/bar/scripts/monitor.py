@@ -28,6 +28,20 @@ def run(args, timeout=2):
         return ""
 
 
+def execute(command, timeout=3):
+    """Run a control command, raising a message the popup can display."""
+    if not shutil.which(command[0]):
+        raise RuntimeError(f"{command[0]} is not installed")
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"{command[0]} timed out") from exc
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip()
+                           or f"{command[0]} failed")
+    return result
+
+
 def cpu_ticks(text):
     """Guest time is already counted in user/nice: only sum the first 8 fields."""
     values = [int(value) for value in text.splitlines()[0].split()[1:9]]
@@ -276,6 +290,240 @@ def battery_info(supplies=Path("/sys/class/power_supply")):
     }
 
 
+# Wi-Fi and Bluetooth quick controls. Wi-Fi is read and switched through iwd's
+# D-Bus interface when iwd is running, and through NetworkManager's nmcli
+# otherwise; Bluetooth goes through BlueZ's bluetoothctl. Machines with neither
+# hide the control instead of showing a toggle that cannot work.
+IWD_SERVICE = "net.connman.iwd"
+IWD_ADAPTER = "net.connman.iwd.Adapter"
+IWD_DEVICE = "net.connman.iwd.Device"
+IWD_STATION = "net.connman.iwd.Station"
+
+
+def managed_objects(service):
+    """GetManagedObjects as {path: {interface: {property: value}}}."""
+    output = run(["busctl", "--json=short", "call", service, "/",
+                  "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"])
+    try:
+        payload = json.loads(output)["data"][0]
+        return {path: {name: {prop: entry.get("data")
+                              for prop, entry in properties.items()}
+                       for name, properties in interfaces.items()}
+                for path, interfaces in payload.items()}
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return {}
+
+
+def iwd_objects():
+    """iwd's adapters and devices, keyed by object path and interface."""
+    return managed_objects(IWD_SERVICE) if shutil.which("busctl") else {}
+
+
+def wifi_info():
+    objects = iwd_objects()
+    adapters = [interfaces[IWD_ADAPTER] for interfaces in objects.values()
+                if IWD_ADAPTER in interfaces]
+    devices = [interfaces[IWD_DEVICE] for interfaces in objects.values()
+               if IWD_DEVICE in interfaces]
+    if adapters or devices:
+        return {"wifiPresent": True,
+                "wifiEnabled": any(radio.get("Powered") for radio in adapters + devices),
+                # iwd reports association on the device's Station interface.
+                "wifiConnected": any(interfaces.get(IWD_STATION, {}).get("State") == "connected"
+                                     for interfaces in objects.values()),
+                "wifiInterface": next((device.get("Name") for device in devices
+                                       if device.get("Name")), "")}
+    if shutil.which("nmcli"):
+        # A stopped NetworkManager answers with an error instead of a state.
+        radio = run(["nmcli", "-t", "-f", "WIFI", "general"]).strip()
+        if radio in ("enabled", "disabled"):
+            wireless = [line.split(":") for line in
+                        run(["nmcli", "-t", "-f", "TYPE,STATE,DEVICE", "device"]).splitlines()
+                        if line.startswith("wifi:")]
+            return {"wifiPresent": bool(wireless), "wifiEnabled": radio == "enabled",
+                    "wifiConnected": any(len(fields) > 1 and fields[1] == "connected"
+                                         for fields in wireless),
+                    "wifiInterface": wireless[0][2] if wireless and len(wireless[0]) > 2 else ""}
+    return {"wifiPresent": False, "wifiEnabled": False,
+            "wifiConnected": False, "wifiInterface": ""}
+
+
+def wifi_set(enabled):
+    adapters = [path for path, interfaces in iwd_objects().items()
+                if IWD_ADAPTER in interfaces]
+    if adapters:
+        for path in adapters:
+            execute(["busctl", "set-property", IWD_SERVICE, path, IWD_ADAPTER,
+                     "Powered", "b", "true" if enabled else "false"])
+    elif shutil.which("nmcli"):
+        execute(["nmcli", "radio", "wifi", "on" if enabled else "off"])
+    else:
+        raise RuntimeError("No Wi-Fi manager found (iwd or NetworkManager)")
+    if wifi_info()["wifiEnabled"] != enabled:
+        raise RuntimeError("Wi-Fi did not change its power state")
+
+
+def bluetooth_info():
+    if not shutil.which("bluetoothctl"):
+        return {"bluetoothPresent": False, "bluetoothEnabled": False, "bluetoothConnected": 0}
+    adapter = run(["bluetoothctl", "show"])
+    if "Controller" not in adapter:
+        return {"bluetoothPresent": False, "bluetoothEnabled": False, "bluetoothConnected": 0}
+    connected = run(["bluetoothctl", "devices", "Connected"])
+    return {"bluetoothPresent": True,
+            "bluetoothEnabled": "Powered: yes" in adapter,
+            "bluetoothConnected": sum(1 for line in connected.splitlines()
+                                      if line.startswith("Device "))}
+
+
+def bluetooth_set(enabled):
+    if not bluetooth_info()["bluetoothPresent"]:
+        raise RuntimeError("No Bluetooth adapter found")
+    execute(["bluetoothctl", "power", "on" if enabled else "off"])
+    if bluetooth_info()["bluetoothEnabled"] != enabled:
+        raise RuntimeError("Bluetooth did not change its power state")
+
+
+# Power profile, session actions and audio output devices. Each control hides
+# itself when the machine cannot provide it, so the popup never offers a button
+# that cannot work.
+POWER_PROFILE_FILE = Path("/sys/firmware/acpi/platform_profile")
+
+
+def power_profile_info():
+    """Writable profiles from power-profiles-daemon, else the ACPI platform profile.
+
+    The ACPI file is world-readable but only root-writable, so without the daemon
+    the bar can report the current profile but not offer to change it.
+    """
+    if shutil.which("powerprofilesctl"):
+        current = run(["powerprofilesctl", "get"]).strip()
+        # Profile names are the only lines in `list` starting with a lowercase.
+        profiles = re.findall(r"^\s*\*?\s*([a-z][a-z-]*):", run(["powerprofilesctl", "list"]),
+                              re.MULTILINE)
+        if current and profiles:
+            return {"powerProfile": current, "powerProfiles": profiles}
+    current = read(POWER_PROFILE_FILE)
+    return {"powerProfile": current, "powerProfiles": []}
+
+
+def power_profile_set(profile):
+    if not shutil.which("powerprofilesctl"):
+        raise RuntimeError("power-profiles-daemon is not installed")
+    execute(["powerprofilesctl", "set", profile])
+    if power_profile_info()["powerProfile"] != profile:
+        raise RuntimeError("The power profile did not change")
+
+
+def spawn_detached(command):
+    """Start a program that must outlive this one-shot control process."""
+    if not shutil.which(command[0]):
+        raise RuntimeError(f"{command[0]} is not installed")
+    try:
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        raise RuntimeError(f"{command[0]} could not start: {exc}") from exc
+
+
+def lock_session():
+    """Run the locker this setup binds to its own lock key."""
+    if run(["pgrep", "-x", "hyprlock"]):
+        return  # already locked
+    if shutil.which("hyprlock"):
+        spawn_detached(["hyprlock"])
+    elif shutil.which("loginctl"):
+        execute(["loginctl", "lock-session"])
+    else:
+        raise RuntimeError("No screen locker found (hyprlock or loginctl)")
+
+
+# Hyprland 0.57 evaluates IPC dispatchers as Lua, older releases as plain text.
+LOGOUT_REQUESTS = ("hl.dsp.exit()", "exit")
+
+SESSION_COMMANDS = {
+    "session-suspend": ["systemctl", "suspend"],
+    "session-restart": ["systemctl", "reboot"],
+    "session-shutdown": ["systemctl", "poweroff"],
+}
+
+
+def logout_session():
+    """Exit Hyprland gracefully, otherwise end the logind session."""
+    if shutil.which("hyprctl"):
+        for request in LOGOUT_REQUESTS:
+            try:
+                result = subprocess.run(["hyprctl", "dispatch", request],
+                                        capture_output=True, text=True, timeout=3)
+            except subprocess.TimeoutExpired:
+                continue
+            if result.returncode == 0:
+                return
+    session = os.environ.get("XDG_SESSION_ID", "")
+    if not session:
+        raise RuntimeError("Log out failed: XDG_SESSION_ID is not set")
+    execute(["loginctl", "terminate-session", session])
+
+
+# Output devices. `wpctl list` is machine-readable (id, name, class, default
+# marker); descriptions come from `wpctl inspect` and are cached because they
+# only change with the hardware.
+_sink_descriptions = {}
+
+
+def sink_description(node_id):
+    info = run(["wpctl", "inspect", str(node_id)])
+    for key in ("node.description", "node.nick"):
+        match = re.search(key + r'\s*=\s*"([^"]*)"', info)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def audio_sinks(cache=None):
+    cache = _sink_descriptions if cache is None else cache
+    sinks = []
+    for line in run(["wpctl", "list", "audio", "sinks"]).splitlines():
+        fields = line.split("\t")
+        if len(fields) < 4 or not fields[0].isdigit():
+            continue
+        name = fields[1]
+        if name not in cache:
+            cache[name] = sink_description(fields[0]) or name
+        sinks.append({"id": int(fields[0]), "name": name,
+                      "description": cache[name],
+                      "default": fields[3].strip() == "*"})
+    return sinks
+
+
+def audio_sink_set(node_id):
+    # PipeWire switches asynchronously, so the popup shows the result of the
+    # next telemetry sample instead of a second query here.
+    execute(["wpctl", "set-default", str(node_id)])
+
+
+def airplane_active(wifi, bluetooth):
+    """Every radio is off: Wi-Fi and Bluetooth switch together."""
+    radios = []
+    if wifi["wifiPresent"]:
+        radios.append(wifi["wifiEnabled"])
+    if bluetooth["bluetoothPresent"]:
+        radios.append(bluetooth["bluetoothEnabled"])
+    return bool(radios) and not any(radios)
+
+
+def airplane_set(enabled):
+    """Airplane mode on means every radio is off, so the arguments invert."""
+    wifi = wifi_info()
+    bluetooth = bluetooth_info()
+    if not wifi["wifiPresent"] and not bluetooth["bluetoothPresent"]:
+        raise RuntimeError("No Wi-Fi or Bluetooth adapter found")
+    if wifi["wifiPresent"]:
+        wifi_set(not enabled)
+    if bluetooth["bluetoothPresent"]:
+        bluetooth_set(not enabled)
+
+
 # Caffeine mode: one logind inhibitor that blocks idle and sleep. hypridle
 # honours systemd idle inhibitors by default, so this also pauses its dim, lock,
 # dpms and suspend listeners, and logind refuses suspend requests while it runs.
@@ -388,6 +636,13 @@ class Monitor:
         result.update(volume_info())
         result.update(brightness_info(self.args.device))
         result.update(battery_info())
+        wifi = wifi_info()
+        bluetooth = bluetooth_info()
+        result.update(wifi)
+        result.update(bluetooth)
+        result["airplaneActive"] = airplane_active(wifi, bluetooth)
+        result.update(power_profile_info())
+        result["audioSinks"] = audio_sinks()
         result["caffeineActive"] = caffeine_active() is not None
         return result
 
@@ -399,37 +654,85 @@ def control(action, value, device):
         else:
             notify("Caffeine off", "The system may sleep again")
         return
+    if action == "wifi-toggle":
+        wifi_set(not wifi_info()["wifiEnabled"])
+        return
+    if action == "bluetooth-toggle":
+        bluetooth_set(not bluetooth_info()["bluetoothEnabled"])
+        return
+    if action == "airplane-toggle":
+        airplane_set(not airplane_active(wifi_info(), bluetooth_info()))
+        return
+    if action == "power-profile-set":
+        power_profile_set(value)
+        return
+    if action == "session-lock":
+        lock_session()
+        return
+    if action == "session-logout":
+        logout_session()
+        return
+    if action in SESSION_COMMANDS:
+        execute(SESSION_COMMANDS[action])
+        return
+    if action == "audio-sink-set":
+        audio_sink_set(value)
+        return
     if action.startswith("volume"):
         if action == "volume-mute":
             command = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
         elif action == "volume-set":
-            command = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", f"{max(0, min(100, value))}%"]
+            level = max(0, min(100, numeric(value, action)))
+            command = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@",
+                       f"{round(level)}%"]
         else:
-            amount = max(-100, min(100, value))
-            command = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", f"{abs(amount)}%{'+' if amount >= 0 else '-'}"]
+            amount = max(-100, min(100, numeric(value, action)))
+            command = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@",
+                       f"{round(abs(amount))}%{'+' if amount >= 0 else '-'}"]
     else:
         command = ["brightnessctl"] + (["-d", device] if device else ["-c", "backlight"])
         # Never dim completely to black. Permissions are handled by brightnessctl/udev.
         command += ["-n1", "set"]
         if action == "brightness-set":
-            command += [f"{max(1, min(100, value))}%"]
+            level = max(1, min(100, numeric(value, action)))
+            command += [f"{round(level)}%"]
         else:
-            amount = max(-100, min(100, value))
-            command += [f"+{amount}%" if amount >= 0 else f"{abs(amount)}%-"]
-    if not shutil.which(command[0]):
-        raise RuntimeError(f"{command[0]} is not installed")
+            amount = max(-100, min(100, numeric(value, action)))
+            command += [f"+{round(amount)}%" if amount >= 0 else f"{round(abs(amount))}%-"]
+    execute(command)
+
+
+def parse_value(text):
+    """Sliders send numbers; profiles and output devices send their name."""
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=3)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"{command[0]} timed out") from exc
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or f"{command[0]} failed")
+        return int(text)
+    except (TypeError, ValueError):
+        return text
+
+
+def numeric(value, action):
+    """Percentages arrive as numbers; anything else is a user error."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise RuntimeError(f"{action} expects a number, not {value!r}") from None
+
+
+# Actions that need no argument. Everything else requires a value.
+NO_VALUE_ACTIONS = {"volume-mute", "caffeine-toggle", "wifi-toggle", "bluetooth-toggle",
+                    "airplane-toggle", "session-lock", "session-suspend", "session-logout",
+                    "session-restart", "session-shutdown"}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("stream", "sample", "volume-set", "volume-step", "volume-mute", "brightness-set", "brightness-step", "caffeine-toggle"))
-    parser.add_argument("value", nargs="?", type=int)
+    parser.add_argument("action", choices=("stream", "sample", "volume-set", "volume-step",
+                                          "volume-mute", "brightness-set", "brightness-step",
+                                          "caffeine-toggle", "wifi-toggle", "bluetooth-toggle",
+                                          "airplane-toggle", "power-profile-set", "audio-sink-set",
+                                          "session-lock", "session-suspend", "session-logout",
+                                          "session-restart", "session-shutdown"))
+    parser.add_argument("value", nargs="?", type=parse_value)
     parser.add_argument("--interval", type=float, default=2)
     parser.add_argument("--cpu-sensor", default="")
     parser.add_argument("--gpu-sensor", default="")
@@ -439,8 +742,8 @@ def main():
     parser.add_argument("--gpu-profile", choices=("auto", "desktop", "laptop"), default="auto")
     args = parser.parse_args()
     if args.action not in ("sample", "stream"):
-        if args.value is None and args.action not in ("volume-mute", "caffeine-toggle"):
-            parser.error("this action requires a numeric value")
+        if args.value is None and args.action not in NO_VALUE_ACTIONS:
+            parser.error("this action requires an argument")
         try:
             control(args.action, args.value, args.device)
             # Feed confirmed values back immediately rather than waiting for
@@ -449,9 +752,24 @@ def main():
                 state = volume_info()
             elif args.action.startswith("brightness"):
                 state = brightness_info(args.device)
+            elif args.action.startswith("wifi"):
+                state = wifi_info()
+            elif args.action.startswith("bluetooth"):
+                state = bluetooth_info()
+            elif args.action == "airplane-toggle":
+                wifi, bluetooth = wifi_info(), bluetooth_info()
+                state = dict(wifi, **bluetooth,
+                             airplaneActive=airplane_active(wifi, bluetooth))
+            elif args.action == "power-profile-set":
+                state = power_profile_info()
+            elif args.action == "audio-sink-set":
+                state = {"audioSinks": audio_sinks()}
+            elif args.action.startswith("session-"):
+                state = None  # Logging out or suspending prints no new state.
             else:
                 state = {"caffeineActive": caffeine_active() is not None}
-            print(json.dumps(state, allow_nan=False), flush=True)
+            if state is not None:
+                print(json.dumps(state, allow_nan=False), flush=True)
         except (RuntimeError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 1

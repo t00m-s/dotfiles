@@ -6,6 +6,8 @@ Rectangle {
     id: root
     property string icon: ""
     property string label: ""
+    // Long labels (device descriptions) are truncated instead of widening the row.
+    property int maxLabelWidth: 0
     property string tooltip: ""
     property color accent: Theme.muted
     property color background: Theme.surface
@@ -36,6 +38,8 @@ Rectangle {
         Text {
             visible: root.label !== ""
             text: root.label
+            width: root.maxLabelWidth > 0 ? Math.min(implicitWidth, root.maxLabelWidth) : implicitWidth
+            elide: Text.ElideRight
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.fontSize

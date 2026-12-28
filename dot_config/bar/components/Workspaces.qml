@@ -7,6 +7,11 @@ Rectangle {
     property var monitor: null
     property color background: Theme.panel
     readonly property int activeId: monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : 0
+    readonly property string monitorName: monitor ? monitor.name : ""
+    // Reading the probe result instantiates the dispatcher singleton together
+    // with the bar, so its one-time syntax probe starts at login rather than on
+    // the first click.
+    readonly property bool dispatcherProbed: HyprDispatch.luaSupported
     readonly property var workspaceIds: {
         let ids = [];
         for (const ws of Hyprland.workspaces.values) {
@@ -27,6 +32,7 @@ Rectangle {
             model: root.workspaceIds
             Rectangle {
                 id: workspace
+                objectName: "workspace-" + modelData
                 required property int modelData
                 readonly property var workspaceObject: Hyprland.workspaces.values.find(ws => ws.id === modelData) || null
                 readonly property bool active: root.activeId === modelData
@@ -49,15 +55,13 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: Settings.hoverEnabled
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        Hyprland.dispatch("focusmonitor " + root.monitor.name);
-                        Hyprland.dispatch("workspace " + (workspace.modelData > 0 ? workspace.modelData : "name:" + workspace.workspaceObject.name));
-                    }
-                    onWheel: event => {
-                        if (!event.angleDelta.y) return;
-                        Hyprland.dispatch("focusmonitor " + root.monitor.name);
-                        Hyprland.dispatch("workspace " + (event.angleDelta.y > 0 ? "e-1" : "e+1"));
-                    }
+                    onClicked: HyprDispatch.focus(
+                        root.monitorName,
+                        workspace.modelData > 0
+                            ? workspace.modelData
+                            : (workspace.workspaceObject ? workspace.workspaceObject.name : "")
+                    )
+                    onWheel: event => HyprDispatch.cycle(root.monitorName, event.angleDelta.y)
                 }
             }
         }
