@@ -7,8 +7,11 @@ a shared quick-controls popup. This is not a Noctalia fork and does not require 
 ## Run
 
 Requires **Quickshell 0.2+**, with Hyprland and system-tray support, Qt Quick
-Controls/Layouts, Python 3, `ip` (iproute2), `wpctl` (WirePlumber), and
-`brightnessctl`. The font defaults to your existing **CommitMono Nerd Font**.
+Controls/Layouts, Python 3, `ip` (iproute2), `wpctl` (WirePlumber),
+`brightnessctl`, and `hyprctl` (ships with Hyprland; used once to detect the
+dispatcher syntax). The session row additionally uses `hyprlock`, `loginctl` and
+`systemctl`; the power profile selector needs `power-profiles-daemon` to be able
+to change anything. The font defaults to your existing **CommitMono Nerd Font**.
 Install Quickshell using your distribution's packages:
 <https://quickshell.org/docs/guide/install-setup/>.
 
@@ -53,6 +56,27 @@ exec-once = quickshell -p ~/.config/bar/shell.qml
   NetworkManager; supports IPv4 and IPv6 default routes.
 - Volume and brightness: scroll in 5% steps, click for sliders. Right/middle-click
   volume to mute. The popup closes on an outside click or its close button.
+- Wi-Fi and Bluetooth radio switches in the popup, each showing its power state,
+  plus a single airplane switch that turns every radio off (and back on) at once.
+  Wi-Fi is read and toggled through iwd's D-Bus interface or, when iwd is not
+  running, through NetworkManager's `nmcli`; Bluetooth goes through
+  `bluetoothctl`. Hardware without an adapter hides the switch instead of
+  showing a dead control, and a refused change is reported in the popup.
+- Output devices behind the current one: the volume section shows a single row
+  with the active sink and drops down the other sinks on click. Picking one runs
+  `wpctl set-default`; the row always names the sink audio actually plays
+  through. Sinks are listed with `wpctl list audio sinks`, so descriptions come
+  from `wpctl inspect` and are cached until the hardware changes.
+- Power profile selector when `power-profiles-daemon` is installed: one chip per
+  profile it reports, current one highlighted. Without the daemon the bar still
+  shows the ACPI `platform_profile` but labels it read-only, because that file is
+  root-writable only and the bar runs no privileged commands.
+- A session row that drops down Lock, Suspend, Log out, Restart and Shut down.
+  Lock runs `hyprlock` (skipped when it is already running); log out asks
+  Hyprland's exit dispatcher in whichever syntax the compositor accepts and falls
+  back to `loginctl terminate-session`; suspend, restart and shut down use
+  `systemctl`. Log out, Restart and Shut down ask for confirmation inside the
+  popup first, and the confirmation is dropped when the popup closes.
 - Battery percentage, charging/AC status and low-battery color on the right;
   hidden automatically on systems without a battery.
 - A straight, edge-to-edge bar with no outer gaps. Stats and clock share one
@@ -80,6 +104,19 @@ Edit `Settings.qml` for bar dimensions, clock format, polling,
 backlight selection, or an optional network settings command. Edit `Theme.qml`
 for colors and font. The title follows the **globally focused window**, while
 workspace highlights follow each monitor's active workspace.
+
+Session actions deliberately avoid privileged helpers: suspend, restart and shut
+down go through `systemctl`, which logind's policy allows for a local active
+session without a password. If you run the bar while the session is inactive, a
+polkit agent (`hyprpolkitagent` here) would prompt instead. Output devices are
+switched through WirePlumber metadata, so the highlighted sink is the one sound
+actually uses, not merely the stored preference.
+
+Workspace clicks and scrolling reach Hyprland in whichever dispatcher syntax the
+running compositor accepts: the legacy `workspace 2` / `focusmonitor NAME` text,
+or the Lua form (`hl.dsp.focus`) that Hyprland 0.57 requires. `HyprDispatch.qml`
+probes this once at startup with a no-op dispatcher, so a click works on both
+without configuration.
 
 Set `hoverEnabled: true` in `Settings.qml` only if you want hover highlights and
 tooltips. Quick controls use a separate overlay layer-shell panel with on-demand
@@ -180,8 +217,13 @@ usually mean the configured Nerd Font is unavailable.
 The interaction test also sends synthetic pointer clicks through an isolated
 copy of the full bar: it opens controls, selects Dark/Light and closes controls.
 It also drags and clicks both sliders, checking that stale telemetry does not
-reset their thumbs. Hardware controls are mocked, so tests never change your
-real volume or brightness.
+reset their thumbs, and clicks the Wi-Fi, Bluetooth and airplane switches,
+checking that each reports its own action and that they disappear when no
+adapter exists. The power profile, output device and session rows are exercised
+too, including the confirmation step for logging out and shutting down. Hardware
+controls are mocked, so tests never change your real volume, brightness, radios,
+output device or Bluetooth state, and never lock, suspend or power off the
+machine.
 
 If Qt logs `qt.qpa.wayland.textinput` / `Trying to disable ... but ... is focused`
 when opening controls, it is a Wayland text-input focus warning, not a hardware
