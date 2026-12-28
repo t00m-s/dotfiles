@@ -3,7 +3,7 @@
 # Profile values are consumed by common.sh after this file is sourced.
 PROFILE_HOSTNAME=poldo                                         # shuck: ignore=C001
 PROFILE_PACKAGES=(nvidia-dkms nvidia-utils lib32-nvidia-utils) # shuck: ignore=C001
-PROFILE_SERVICES=(omen-fan nvidia-powerd)                      # shuck: ignore=C001
+PROFILE_SERVICES=(nvidia-powerd)                               # shuck: ignore=C001
 
 configure_profile() {
 	sudo mkdir -p /etc/modprobe.d /etc/modules-load.d
@@ -18,7 +18,7 @@ monitor.alsa.rules = [
   {
     matches = [
       {
-        node.name = "alsa_input.pci-0000_06_00.6.HiFi__Mic2__source"
+        node.name = "~alsa_input.*HiFi__Mic2__source"
       }
     ]
     actions = {
@@ -30,36 +30,21 @@ monitor.alsa.rules = [
 ]
 EOF
 	sudo tee /etc/udev/rules.d/99-gpu-dri.rules <<EOF
-KERNEL=="card*", KERNELS=="0000:06:00.0", SUBSYSTEM=="drm", SUBSYSTEMS=="pci", SYMLINK+="dri/amd-igpu"
-KERNEL=="card*", KERNELS=="0000:01:00.0", SUBSYSTEM=="drm", SUBSYSTEMS=="pci", SYMLINK+="dri/nvidia-dgpu"
+KERNEL=="card*", SUBSYSTEM=="drm", DRIVERS=="amdgpu", SYMLINK+="dri/amd-igpu"
+KERNEL=="card*", SUBSYSTEM=="drm", DRIVERS=="nvidia", SYMLINK+="dri/nvidia-dgpu"
 EOF
-	sudo tee /etc/systemd/system/omen-fan.service <<EOF
-[Unit]
-Description=HP Omen Fan Control Daemon
-After=multi-user.target
-
+	swaync_dropin_dir="$SETUP_HOME/.config/systemd/user/swaync.service.d"
+	sudo -u "$SETUP_USER" mkdir -p "$swaync_dropin_dir"
+	# swaync is GTK4 and GSK prefers its Vulkan renderer, whose only installed
+	# ICD is NVIDIA's, so it composited on the dGPU and kept it awake.
+	sudo -u "$SETUP_USER" tee "$swaync_dropin_dir/override.conf" <<EOF
 [Service]
-Type=simple
-WorkingDirectory=$SETUP_HOME/Projects/omen-fan
-ExecStart=/usr/bin/uv run $SETUP_HOME/Projects/omen-fan/omen-fand.py
-Restart=always
-RestartSec=5s
-User=root
-
-[Install]
-WantedBy=multi-user.target
+# Force the GL renderer and pin EGL to Mesa, which follows the compositor's
+# dmabuf-feedback advertisement of the AMD iGPU.
+Environment=GSK_RENDERER=gl
+Environment=__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 EOF
-	sudo mkdir -p /etc/omen-fan
-	sudo tee /etc/omen-fan/config.toml <<EOF
-[service]
-TEMP_CURVE = [51, 60, 70, 80, 90]
-SPEED_CURVE = [0, 30, 40, 70, 100]
-IDLE_SPEED = 0
-POLL_INTERVAL = 1
 
-[script]
-BYPASS_DEVICE_CHECK = 1
-EOF
 	sudo mkdir -p /etc/systemd/logind.conf.d
 	sudo tee /etc/systemd/logind.conf.d/90-laptop.conf <<EOF
 [Login]

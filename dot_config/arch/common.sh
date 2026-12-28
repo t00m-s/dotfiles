@@ -65,6 +65,7 @@ configure_user() {
 
 configure_common() {
 	configure_network
+	configure_resolved
 	sudo install -Dm644 "$SCRIPT_DIR/arch/scx.service" /etc/systemd/system/scx.service
 	sudo install -Dm644 "$SCRIPT_DIR/arch/scx.conf" /etc/default/scx
 	sudo tee /etc/fonts/local.conf <<EOF
@@ -153,27 +154,53 @@ configure_network() {
 	# iwd handles Wi-Fi authentication; networkd handles addresses and routes.
 	sudo tee /etc/iwd/main.conf <<EOF
 [General]
+# Let systemd-networkd own addresses and routes instead of iwd.
 EnableNetworkConfiguration=false
-PowerSaver=true
 EOF
 	sudo tee /etc/systemd/network/20-wired.network <<EOF
 [Match]
 Name=en* eth*
 
 [Network]
+# Everything (address, gateway, default route, DNS) comes from the DHCP server.
 DHCP=yes
 IPv6AcceptRA=yes
+
+[DHCPv4]
+UseRoutes=yes
 EOF
 	sudo tee /etc/systemd/network/25-wireless.network <<EOF
 [Match]
 Name=wl*
 
 [Network]
+# Address, gateway, default route and DNS all come from the DHCP server.
 DHCP=yes
+# SLAAC/RA for IPv6, also router-provided.
 IPv6AcceptRA=yes
-IgnoreCarrierLoss=yes
+
+[DHCPv4]
+# Explicitly install the default route(s) offered by the DHCP server.
+UseRoutes=yes
+RouteMetric=1024
 EOF
 	sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+}
+
+configure_resolved() {
+	sudo mkdir -p /etc/systemd/resolved.conf.d
+	# resolved must use the DNS servers handed out by the network (router or
+	# mobile hotspot), not a fixed list: an empty assignment clears any DNS=
+	# set elsewhere, and an empty Domains= stops the global scope from claiming
+	# every name, so per-link DNS keeps working.
+	sudo tee /etc/systemd/resolved.conf.d/10-use-link-dns.conf <<EOF
+[Resolve]
+DNS=
+Domains=
+DNSSEC=allow-downgrade
+DNSOverTLS=opportunistic
+MulticastDNS=resolve
+EOF
 }
 
 install_aur_packages() {
